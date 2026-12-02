@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>赛鸽位存储控制台</title>
+<style>
+  :root {
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1f2940; --line:#2b3856;
+    --txt:#e6ecf7; --muted:#8ea0c0; --accent:#5b9dff; --good:#37c97e;
+    --warn:#ffb454; --bad:#ff6b6b; --purple:#b58bff;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",monospace;
+         background:var(--bg); color:var(--txt); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex;
+           align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .stat { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width:980px){ main{grid-template-columns:1fr;} }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .panel h2 { font-size:14px; margin:0 0 12px; color:var(--accent); }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+  input,select,textarea { width:100%; background:var(--panel2); border:1px solid var(--line);
+          color:var(--txt); border-radius:6px; padding:7px 9px; font-family:inherit; font-size:13px; }
+  textarea { min-height:120px; resize:vertical; }
+  button { background:var(--accent); color:#08111f; border:0; border-radius:6px;
+           padding:8px 14px; font-weight:600; cursor:pointer; margin-top:10px; }
+  button.secondary { background:var(--panel2); color:var(--txt); border:1px solid var(--line); }
+  button:hover { filter:brightness(1.1); }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  .op-card { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:8px;
+             background:var(--panel2); position:relative; }
+  .op-card .del { position:absolute; top:6px; right:8px; color:var(--bad); cursor:pointer;
+                  background:none; border:0; font-size:16px; margin:0; padding:0; }
+  .result { border-radius:6px; padding:8px 10px; margin-top:6px; font-size:12px;
+            background:var(--panel2); border:1px solid var(--line); white-space:pre-wrap;
+            word-break:break-all; }
+  .result.skip { border-color:var(--warn); color:var(--warn); }
+  .result.err { border-color:var(--bad); color:var(--bad); }
+  .result.ok { border-color:var(--good); }
+  /* 位网格 */
+  .bitwrap { overflow-x:auto; padding-bottom:8px; }
+  .bitgrid { display:flex; flex-wrap:wrap; gap:3px; min-width:min-content; }
+  .bitcell { width:30px; height:34px; border-radius:5px; display:flex; flex-direction:column;
+             align-items:center; justify-content:center; font-size:13px; font-weight:600;
+             background:var(--panel2); border:1px solid var(--line); position:relative; }
+  .bitcell .idx { font-size:9px; color:var(--muted); position:absolute; bottom:1px; }
+  .bitcell.one { background:#1d3a5f; border-color:var(--accent); }
+  .bitcell.touch { outline:2px solid var(--purple); }
+  .bitcell.findhit { outline:2px solid var(--good); }
+  .bitcell.search { box-shadow:inset 0 0 0 1px var(--warn); }
+  .legend { display:flex; gap:14px; font-size:11px; color:var(--muted); margin:8px 0; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:4px;
+              vertical-align:-1px; }
+  .hexline { font-size:12px; color:var(--muted); word-break:break-all; margin:6px 0; }
+  .hexline b { color:var(--txt); }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  .bar { height:8px; background:var(--panel2); border-radius:4px; overflow:hidden; min-width:60px; }
+  .bar > span { display:block; height:100%; background:var(--accent); }
+  .bar > span.full { background:var(--bad); }
+  .bar > span.dead { background:var(--warn); }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs button { margin:0; background:var(--panel2); color:var(--muted); border:1px solid var(--line); }
+  .tabs button.active { background:var(--accent); color:#08111f; }
+  .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px;
+          background:var(--panel2); border:1px solid var(--line); margin-left:6px; }
+  .pill.move { color:var(--purple); border-color:var(--purple); }
+  .pill.alloc { color:var(--good); border-color:var(--good); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🕊 赛鸽位存储控制台</h1>
+  <span class="stat" id="gstats">加载中…</span>
+</header>
+
+<main>
+  <!-- 左:操作台 -->
+  <section class="panel">
+    <h2>操作输入</h2>
+    <label>鸽子键 (key)</label>
+    <input id="key" value="pigeon-0001" placeholder="例如 pigeon-0001">
+
+    <div class="tabs">
+      <button class="active" data-tab="batch" onclick="switchTab('batch')">批量子操作</button>
+      <button data-tab="find" onclick="switchTab('find')">位搜索</button>
+    </div>
+
+    <div id="tab-batch">
+      <div id="oplist"></div>
+      <div class="row">
+        <button class="secondary" onclick="addOp()">+ 添加子操作</button>
+        <button onclick="runBatch()">执行批次 →</button>
+      </div>
+      <label style="margin-top:14px">或直接粘贴 JSON 批次(覆盖上面的表单)</label>
+      <textarea id="rawjson" placeholder='[{"type":"write","width":8,"value":200,"endian":"big"}]'></textarea>
+      <button class="secondary" onclick="runRawJSON()">运行 JSON</button>
+    </div>
+
+    <div id="tab-find" style="display:none">
+      <div class="row">
+        <div><label>目标</label>
+          <select id="fwant"><option value="0">第一个 0</option><option value="1">第一个 1</option></select>
+        </div>
+        <div><label>单位</label>
+          <select id="funit"><option value="bit">按位</option><option value="byte">按字节</option></select>
+        </div>
+      </div>
+      <div class="row">
+        <div><label>起点(可为负)</label><input id="fstart" value="0"></div>
+        <div><label>结尾(留空=不给结尾)</label><input id="fend" placeholder="例如 16 / -1"></div>
+      </div>
+      <button onclick="runFind()">执行搜索 →</button>
+    </div>
+
+    <h2 style="margin-top:20px">执行结果</h2>
+    <div id="results"><span class="muted">尚未执行。</span></div>
+  </section>
+
+  <!-- 右:可视化 -->
+  <section style="display:flex; flex-direction:column; gap:16px; min-width:0;">
+    <div class="panel">
+      <h2>位串可视化 <span id="bittitle" class="pill"></span></h2>
+      <div class="legend">
+        <span><i style="background:#1d3a5f;border:1px solid var(--accent)"></i>值为 1</span>
+        <span><i style="background:var(--panel2);border:1px solid var(--line)"></i>值为 0</span>
+        <span><i style="outline:2px solid var(--purple)"></i>子操作触达位</span>
+        <span><i style="outline:2px solid var(--good)"></i>搜索命中</span>
+        <span><i style="box-shadow:inset 0 0 0 1px var(--warn)"></i>搜索范围</span>
+      </div>
+      <div class="hexline">大端解释:<b id="hexBE">—</b></div>
+      <div class="hexline">小端解释:<b id="hexLE">—</b></div>
+      <div class="bitwrap"><div class="bitgrid" id="bitgrid"></div></div>
+    </div>
+
+    <div class="panel">
+      <h2>页面占用</h2>
+      <div style="overflow-x:auto"><table id="pagetable">
+        <thead><tr><th>页号</th><th>已用/容量</th><th style="width:200px">占用条</th>
+        <th>存活</th><th>墓碑</th><th>状态</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <div class="panel">
+      <h2>记录清单</h2>
+      <div style="overflow-x:auto"><table id="rectable">
+        <thead><tr><th>键</th><th>所在页</th><th>位长</th><th>字节</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastTouched = [], lastHit = null, lastSearch = null;
+
+function switchTab(t){
+  $('tab-batch').style.display = t==='batch'?'block':'none';
+  $('tab-find').style.display = t==='find'?'block':'none';
+  document.querySelectorAll('.tabs button').forEach(b=>
+    b.classList.toggle('active', b.dataset.tab===t));
+}
+
+// ===== 子操作表单 =====
+let opSeq = 0;
+function opCard(init={}){
+  const id = opSeq++;
+  const div = document.createElement('div');
+  div.className='op-card'; div.dataset.id=id;
+  div.innerHTML = `
+    <button class="del" onclick="this.parentElement.remove()">×</button>
+    <div class="row">
+      <div><label>类型</label><select class="f-type">
+        <option>readBit</option><option>writeBit</option>
+        <option selected>read</option><option>write</option>
+        <option>add</option><option>sub</option></select></div>
+      <div><label>偏移单位</label><select class="f-unit">
+        <option value="bits">位</option><option value="fieldWidth">字段宽倍数</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>偏移</label><input class="f-off" type="number" value="0" min="0"></div>
+      <div><label>位宽</label><input class="f-width" type="number" value="8" min="1" max="64"></div>
+    </div>
+    <div class="row">
+      <div><label>位序</label><select class="f-endian">
+        <option value="big">大端</option><option value="little">小端</option></select></div>
+      <div><label>符号</label><select class="f-signed">
+        <option value="0">无符号(≤63)</option><option value="1">有符号(≤64)</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>溢出策略(加减)</label><select class="f-policy">
+        <option value="wrap">回绕</option><option value="saturate">饱和</option>
+        <option value="skip">跳过</option></select></div>
+      <div><label>值(写/加减)</label><input class="f-value" value="0"></div>
+    </div>`;
+  $('oplist').appendChild(div);
+  return div;
+}
+function addOp(){ opCard(); }
+function readOps(){
+  return [...document.querySelectorAll('.op-card')].map(c=>({
+    type:c.querySelector('.f-type').value,
+    offsetUnit:c.querySelector('.f-unit').value,
+    offset:Number(c.querySelector('.f-off').value||0),
+    width:Number(c.querySelector('.f-width').value||1),
+    endian:c.querySelector('.f-endian').value,
+    signed:c.querySelector('.f-signed').value==='1',
+    policy:c.querySelector('.f-policy').value,
+    value:Number(c.querySelector('.f-value').value||0),
+    hasValue:true,
+  }));
+}
+addOp();
+
+async function post(url, body){
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)});
+  return r.json();
+}
+async function get(url){ return (await fetch(url)).json(); }
+
+async function runBatch(){
+  const key = $('key').value.trim();
+  if(!key){ alert('请填写 key'); return; }
+  const resp = await post('/api/batch',{key, ops:readOps()});
+  renderBatch(resp);
+}
+async function runRawJSON(){
+  const key = $('key').value.trim();
+  let ops;
+  try { ops = JSON.parse($('rawjson').value); }
+  catch(e){ alert('JSON 解析失败: '+e.message); return; }
+  const resp = await post('/api/batch',{key, ops});
+  renderBatch(resp);
+}
+
+function renderBatch(resp){
+  const box = $('results');
+  if(!resp.ok){ box.innerHTML = `<div class="result err">整批被拒绝:${resp.error}</div>`; return; }
+  let html = '';
+  resp.results.forEach((r,i)=>{
+    const cls = r.err ? (r.skipped?'skip':'err') : 'ok';
+    html += `<div class="result ${cls}">#${i} 位[${r.bitOffset}..+${r.bitWidth}) `+
+      `值=${r.valueHex} (有符号 ${r.signedValue})`+
+      (r.bit!==undefined&&r.bitWidth===1?` 位=${r.bit?1:0}`:'')+
+      (r.err?`  → ${r.err}`:'')+`</div>`;
+  });
+  let tags='';
+  if(resp.allocated) tags+='<span class="pill alloc">新分配</span>';
+  if(resp.movedToPage) tags+=`<span class="pill move">搬迁 ${resp.movedFromPage||'∅'} → ${resp.movedToPage}</span>`;
+  html += `<div class="muted" style="margin-top:8px">最终位长 ${resp.finalBitLen} ${tags}</div>`;
+  box.innerHTML = html;
+  lastTouched = resp.touched||[]; lastHit=null; lastSearch=null;
+  if(resp.bitString) renderBits(resp.bitString);
+  refreshPages();
+}
+
+async function runFind(){
+  const key=$('key').value.trim();
+  const endRaw=$('fend').value.trim();
+  const body={key, wantOne:$('fwant').value==='1', unitByte:$('funit').value==='byte',
+    start:Number($('fstart').value||0), hasEnd:endRaw!==''};
+  if(body.hasEnd) body.end=Number(endRaw);
+  const resp=await post('/api/find',body);
+  const box=$('results');
+  if(!resp.ok){ box.innerHTML=`<div class="result err">搜索失败:${resp.error}</div>`; return; }
+  box.innerHTML=`<div class="result ${resp.found?'ok':'skip'}">`+
+    (resp.found?`命中位置 位 ${resp.position}`:`未找到(返回位 ${resp.position})`)+
+    (resp.ranOffEnd?' · 落到末尾补零位':'')+
+    ` · 搜索区间 [${resp.searchStart}, ${resp.searchEnd})</div>`;
+  lastTouched=[]; lastHit=resp.found?resp.position:null;
+  lastSearch=[resp.searchStart, resp.searchEnd];
+  if(resp.bitString) renderBits(resp.bitString);
+}
+
+// ===== 位网格 =====
+function inRanges(pos, ranges){
+  return ranges.some(r=>pos>=r.start && pos<r.start+r.width);
+}
+function renderBits(bs){
+  $('bittitle').textContent = `${bs.key} · ${bs.bitLen} 位`;
+  $('hexBE').textContent = bs.bigEndianHex || '(空)';
+  $('hexLE').textContent = bs.littleEndianHex || '(空)';
+  const g=$('bitgrid'); g.innerHTML='';
+  bs.bits.forEach((b,i)=>{
+    const c=document.createElement('div');
+    c.className='bitcell '+(b?'one':'');
+    if(inRanges(i,lastTouched)) c.classList.add('touch');
+    if(lastSearch && i>=lastSearch[0] && i<lastSearch[1]) c.classList.add('search');
+    if(lastHit===i) c.classList.add('findhit');
+    c.innerHTML=`${b}<span class="idx">${i}</span>`;
+    g.appendChild(c);
+  });
+  if(bs.bits.length===0) g.innerHTML='<span class="muted">该鸽子还没有数据(按全零处理)</span>';
+}
+
+// ===== 页面/记录/统计 =====
+async function refreshPages(){
+  const pages=await get('/api/pages');
+  const tb=$('pagetable').querySelector('tbody');
+  tb.innerHTML=pages.map(p=>{
+    const pct=p.capacity?Math.round(100*p.used/p.capacity):0;
+    const barCls=pct>90?'full':(p.dead>0?'dead':'');
+    return `<tr><td>${p.id}</td><td>${p.used} / ${p.capacity}</td>
+      <td><div class="bar"><span class="${barCls}" style="width:${pct}%"></span></div></td>
+      <td>${p.liveRecords}</td><td>${p.deadRecords}</td>
+      <td>${p.free?'<span style="color:var(--good)">空闲可复用</span>':
+        (pct>90?'<span style="color:var(--bad)">近满</span>':'使用中')}</td></tr>`;
+  }).join('');
+  const recs=await get('/api/records');
+  $('rectable').querySelector('tbody').innerHTML = recs.length===0
+    ? '<tr><td colspan="4" class="muted">暂无记录</td></tr>'
+    : recs.map(r=>`<tr><td>${r.key}</td><td>${r.pageId}</td><td>${r.bitLen}</td><td>${r.byteLen}</td></tr>`).join('');
+  const st=await get('/api/stats');
+  $('gstats').textContent=`页数 ${st.numPages} · 记录 ${st.numRecords} · 空闲页 ${st.freePages} · 页大小 ${st.pageSize}B · 墓碑字节 ${st.totalDeadBytes}`;
+}
+refreshPages();
+</script>
+</body>
+</html>
